@@ -121,6 +121,8 @@ export default function Passport() {
     let map: MlMap | undefined;
     (async () => {
       const maplibregl = await import("maplibre-gl");
+      // The bundler breaks MapLibre's relative worker URL; serve the worker from /public.
+      maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
       if (!mapEl.current) return;
       const m = new maplibregl.Map({
         container: mapEl.current,
@@ -275,7 +277,9 @@ export default function Passport() {
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-[#0b0f17] text-white">
-      <div ref={mapEl} className="absolute inset-0" />
+      <div className="absolute inset-0">
+        <div ref={mapEl} style={{ width: "100%", height: "100%" }} />
+      </div>
 
       {/* header */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-3 p-4">
