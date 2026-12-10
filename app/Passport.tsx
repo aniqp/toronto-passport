@@ -1,0 +1,404 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Map as MlMap, MapGeoJSONFeature } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { supabase, type Stamp } from "@/lib/supabase";
+
+const TOTAL = 158;
+
+type Hood = { id: number; name: string };
+type Toast = { key: number; text: string };
+
+export default function Passport() {
+  const mapEl = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [names, setNames] = useState<Record<number, string>>({});
+  const [userId, setUserId] = useState<string | null>(null);
+  const [stamps, setStamps] = useState<Stamp[]>([]);
+  const [online, setOnline] = useState(1);
+  const [selected, setSelected] = useState<Hood | null>(null);
+  const [tip, setTip] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const namesRef = useRef(names);
+  namesRef.current = names;
+
+  // --- derived state -------------------------------------------------------
+  const counts = useMemo(() => {
+    const c: Record<number, number> = {};
+    for (const s of stamps) c[s.neighbourhood_id] = (c[s.neighbourhood_id] ?? 0) + 1;
+    return c;
+  }, [stamps]);
+  const mine = useMemo(
+    () => new Set(stamps.filter((s) => s.user_id === userId).map((s) => s.neighbourhood_id)),
+    [stamps, userId],
+  );
+  const cityExplored = Object.keys(counts).length;
+  const explorers = useMemo(() => new Set(stamps.map((s) => s.user_id)).size, [stamps]);
+  const selectedTips = useMemo(
+    () =>
+      selected
+        ? stamps
+            .filter((s) => s.neighbourhood_id === selected.id && s.tip)
+            .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        : [],
+    [stamps, selected],
+  );
+
+  const pushToast = (text: string) => {
+    const key = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-3), { key, text }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 4000);
+  };
+
+  // --- auth + data + realtime ---------------------------------------------
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data: s } = await supabase.auth.getSession();
+      let uid = s.session?.user.id ?? null;
+      if (!uid) {
+        const { data, error } = await supabase.auth.signInAnonymously();
+        if (error) console.error(error);
+        uid = data.user?.id ?? null;
+      }
+      if (cancelled) return;
+      setUserId(uid);
+
+      const { data: rows } = await supabase
+        .from("stamps")
+        .select("user_id, neighbourhood_id, tip, created_at");
+      if (!cancelled && rows) setStamps(rows as Stamp[]);
+
+      const room = supabase.channel("room", { config: { presence: { key: uid ?? "anon" } } });
+      room
+        .on("presence", { event: "sync" }, () => {
+          setOnline(Math.max(1, Object.keys(room.presenceState()).length));
+        })
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "stamps" },
+          (payload) => {
+            const row = payload.new as Stamp;
+            setStamps((prev) =>
+              prev.some(
+                (p) => p.user_id === row.user_id && p.neighbourhood_id === row.neighbourhood_id,
+              )
+                ? prev
+                : [...prev, row],
+            );
+            flash(row.neighbourhood_id);
+            if (row.user_id !== uid) {
+              const n = namesRef.current[row.neighbourhood_id] ?? "a neighbourhood";
+              pushToast(row.tip ? `📍 ${n}: “${row.tip}”` : `📍 Someone just explored ${n}`);
+            }
+          },
+        )
+        .on(
+          "postgres_changes",
+          { event: "DELETE", schema: "public", table: "stamps" },
+          () => {
+            supabase
+              .from("stamps")
+              .select("user_id, neighbourhood_id, tip, created_at")
+              .then(({ data }) => data && setStamps(data as Stamp[]));
+          },
+        )
+        .subscribe(async (status) => {
+          if (status === "SUBSCRIBED") await room.track({ at: Date.now() });
+        });
+    })();
+    return () => {
+      cancelled = true;
+      supabase.removeAllChannels();
+    };
+  }, []);
+
+  // --- map -----------------------------------------------------------------
+  useEffect(() => {
+    let map: MlMap | undefined;
+    (async () => {
+      const maplibregl = (await import("maplibre-gl")).default;
+      if (!mapEl.current) return;
+      map = new maplibregl.Map({
+        container: mapEl.current,
+        style: "https://tiles.openfreemap.org/styles/dark",
+        center: [-79.39, 43.71],
+        zoom: 10.2,
+        attributionControl: { compact: true },
+      });
+      mapRef.current = map;
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+
+      map.on("load", async () => {
+        const geo = await fetch("/neighbourhoods.geojson").then((r) => r.json());
+        const n: Record<number, string> = {};
+        for (const f of geo.features) n[f.properties.id] = f.properties.name;
+        setNames(n);
+
+        map!.addSource("hoods", { type: "geojson", data: geo, promoteId: "id" });
+        map!.addLayer({
+          id: "hoods-fill",
+          type: "fill",
+          source: "hoods",
+          paint: {
+            "fill-color": [
+              "case",
+              ["boolean", ["feature-state", "flash"], false],
+              "#ffffff",
+              [
+                "interpolate",
+                ["linear"],
+                ["coalesce", ["feature-state", "count"], 0],
+                0, "#1b2433",
+                1, "#3b2a6b",
+                3, "#8a2be2",
+                6, "#ff3d81",
+                10, "#ff9f1c",
+              ],
+            ],
+            "fill-opacity": [
+              "case",
+              ["boolean", ["feature-state", "hover"], false],
+              0.85,
+              0.6,
+            ],
+            "fill-color-transition": { duration: 600 },
+          },
+        });
+        map!.addLayer({
+          id: "hoods-line",
+          type: "line",
+          source: "hoods",
+          paint: {
+            "line-color": [
+              "case",
+              ["boolean", ["feature-state", "mine"], false],
+              "#ffd166",
+              "#5b6b85",
+            ],
+            "line-width": [
+              "case",
+              ["boolean", ["feature-state", "mine"], false],
+              2.5,
+              0.6,
+            ],
+          },
+        });
+
+        let hovered: number | null = null;
+        map!.on("mousemove", "hoods-fill", (e) => {
+          const f = e.features?.[0] as MapGeoJSONFeature | undefined;
+          if (!f) return;
+          if (hovered !== null) map!.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+          hovered = f.id as number;
+          map!.setFeatureState({ source: "hoods", id: hovered }, { hover: true });
+          map!.getCanvas().style.cursor = "pointer";
+        });
+        map!.on("mouseleave", "hoods-fill", () => {
+          if (hovered !== null) map!.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+          hovered = null;
+          map!.getCanvas().style.cursor = "";
+        });
+        map!.on("click", "hoods-fill", (e) => {
+          const f = e.features?.[0];
+          if (!f) return;
+          setSelected({ id: f.id as number, name: f.properties.name });
+          setTip("");
+        });
+        setMapReady(true);
+      });
+    })();
+    return () => map?.remove();
+  }, []);
+
+  // push counts + mine into feature-state whenever they change
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    for (const idStr of Object.keys(names)) {
+      const id = Number(idStr);
+      map.setFeatureState(
+        { source: "hoods", id },
+        { count: counts[id] ?? 0, mine: mine.has(id) },
+      );
+    }
+  }, [counts, mine, mapReady, names]);
+
+  function flash(id: number) {
+    const map = mapRef.current;
+    if (!map || !map.getSource("hoods")) return;
+    map.setFeatureState({ source: "hoods", id }, { flash: true });
+    setTimeout(() => map.setFeatureState({ source: "hoods", id }, { flash: false }), 700);
+  }
+
+  async function stamp() {
+    if (!selected || !userId) return;
+    setSaving(true);
+    const row = {
+      user_id: userId,
+      neighbourhood_id: selected.id,
+      tip: tip.trim() ? tip.trim().slice(0, 140) : null,
+    };
+    const { data, error } = await supabase.from("stamps").insert(row).select().single();
+    setSaving(false);
+    if (error) {
+      pushToast(`Couldn't stamp: ${error.message}`);
+      return;
+    }
+    setStamps((prev) =>
+      prev.some((p) => p.user_id === userId && p.neighbourhood_id === selected.id)
+        ? prev
+        : [...prev, data as Stamp],
+    );
+    flash(selected.id);
+    setTip("");
+  }
+
+  async function unstamp() {
+    if (!selected || !userId) return;
+    await supabase
+      .from("stamps")
+      .delete()
+      .eq("user_id", userId)
+      .eq("neighbourhood_id", selected.id);
+    setStamps((prev) =>
+      prev.filter((p) => !(p.user_id === userId && p.neighbourhood_id === selected.id)),
+    );
+  }
+
+  const pct = Math.round((mine.size / TOTAL) * 100);
+  const hasStamp = selected ? mine.has(selected.id) : false;
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden bg-[#0b0f17] text-white">
+      <div ref={mapEl} className="absolute inset-0" />
+
+      {/* header */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-3 p-4">
+        <div className="pointer-events-auto rounded-2xl bg-black/60 px-5 py-4 backdrop-blur-md ring-1 ring-white/10">
+          <h1 className="text-xl font-bold tracking-tight">
+            Toronto <span className="text-[#ffd166]">Passport</span>
+          </h1>
+          <p className="text-sm text-white/60">How much of your city have you actually seen?</p>
+          <div className="mt-3 flex items-end gap-2">
+            <span className="text-4xl font-black tabular-nums">{mine.size}</span>
+            <span className="pb-1 text-white/60">/ {TOTAL} neighbourhoods · {pct}%</span>
+          </div>
+          <div className="mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#8a2be2] via-[#ff3d81] to-[#ff9f1c] transition-all duration-700"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="pointer-events-auto flex flex-col gap-2 rounded-2xl bg-black/60 px-5 py-3 text-sm backdrop-blur-md ring-1 ring-white/10">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            </span>
+            <span className="tabular-nums font-semibold">{online}</span>
+            <span className="text-white/60">exploring right now</span>
+          </div>
+          <div className="text-white/60">
+            <span className="font-semibold text-white tabular-nums">{cityExplored}</span>/{TOTAL} explored by{" "}
+            <span className="font-semibold text-white tabular-nums">{explorers}</span> explorers
+          </div>
+        </div>
+      </div>
+
+      {!selected && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+          <div className="rounded-full bg-black/60 px-4 py-2 text-sm text-white/80 backdrop-blur-md ring-1 ring-white/10">
+            Tap a neighbourhood you&apos;ve been to and stamp your passport
+          </div>
+        </div>
+      )}
+
+      {/* toasts */}
+      <div className="pointer-events-none absolute left-4 bottom-20 flex max-w-xs flex-col gap-2 sm:bottom-6">
+        {toasts.map((t) => (
+          <div
+            key={t.key}
+            className="animate-[fadein_.3s_ease-out] rounded-xl bg-black/75 px-3 py-2 text-sm ring-1 ring-white/10 backdrop-blur-md"
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+
+      {/* side panel */}
+      {selected && (
+        <div className="absolute inset-x-0 bottom-0 max-h-[60dvh] overflow-y-auto rounded-t-3xl bg-[#111827]/95 p-5 ring-1 ring-white/10 backdrop-blur-md sm:inset-x-auto sm:right-4 sm:top-4 sm:bottom-4 sm:max-h-none sm:w-96 sm:rounded-3xl">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-2xl font-bold leading-tight">{selected.name}</h2>
+              <p className="text-sm text-white/60">
+                {counts[selected.id] ?? 0} explorer{(counts[selected.id] ?? 0) === 1 ? "" : "s"} have stamped this
+              </p>
+            </div>
+            <button
+              onClick={() => setSelected(null)}
+              className="rounded-full px-2 text-2xl leading-none text-white/50 hover:text-white"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </div>
+
+          {hasStamp ? (
+            <div className="mt-4 flex items-center justify-between rounded-2xl bg-[#ffd166]/10 p-3 ring-1 ring-[#ffd166]/40">
+              <span className="font-semibold text-[#ffd166]">✓ Stamped</span>
+              <button onClick={unstamp} className="text-xs text-white/50 hover:text-white">
+                undo
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-col gap-2">
+              <textarea
+                value={tip}
+                onChange={(e) => setTip(e.target.value.slice(0, 140))}
+                placeholder="Optional local tip — what should people know about this place?"
+                rows={2}
+                className="w-full resize-none rounded-xl bg-white/5 p-3 text-sm outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-[#ffd166]/60"
+              />
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-white/40 tabular-nums">{tip.length}/140</span>
+                <button
+                  onClick={stamp}
+                  disabled={saving || !userId}
+                  className="rounded-full bg-gradient-to-r from-[#ff3d81] to-[#ff9f1c] px-5 py-2 font-bold text-black shadow-lg transition active:scale-95 disabled:opacity-50"
+                >
+                  {saving ? "Stamping…" : "I've been here · Stamp it"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-white/50">
+            Local tips
+          </h3>
+          {selectedTips.length === 0 ? (
+            <p className="mt-2 text-sm text-white/40">No tips yet. Be the first local to leave one.</p>
+          ) : (
+            <ul className="mt-2 flex flex-col gap-2">
+              {selectedTips.map((s) => (
+                <li
+                  key={s.user_id + s.neighbourhood_id}
+                  className="rounded-xl bg-white/5 p-3 text-sm ring-1 ring-white/5"
+                >
+                  “{s.tip}”
+                  {s.user_id === userId && <span className="ml-2 text-xs text-[#ffd166]">you</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
