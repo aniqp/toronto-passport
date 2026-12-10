@@ -42,3 +42,8 @@ create policy "delete own"
 
 alter publication supabase_realtime
   add table public.stamps;
+
+grant select on public.stamps
+  to anon, authenticated;
+grant insert, delete on public.stamps
+  to authenticated;
