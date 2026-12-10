@@ -207,6 +207,8 @@ export default function Passport() {
           "case",
           ["boolean", ["feature-state", "flash"], false],
           "#ffffff",
+          ["==", ["coalesce", ["feature-state", "count"], 0], 0],
+          "#161d2a",
           ["boolean", ["feature-state", "mine"], false],
           [
             "interpolate", ["linear"], ["coalesce", ["feature-state", "count"], 0],
@@ -427,7 +429,7 @@ export default function Passport() {
             <div>
               <h2 className="text-2xl font-bold leading-tight">{selected.name}</h2>
               <p className="text-sm text-white/60">
-                {counts[selected.id] ?? 0} explorer{(counts[selected.id] ?? 0) === 1 ? "" : "s"} have stamped this
+                {counts[selected.id] ?? 0}{" "}{(counts[selected.id] ?? 0) === 1 ? "explorer has" : "explorers have"} stamped this
               </p>
             </div>
             <button
