@@ -531,15 +531,6 @@ export default function Passport() {
           </div>
         </div>
       )}
-            {touring ? "■ Stop tour" : "🎥 Tour the city"}
-          </button>
-          {!touring && (
-            <div className="rounded-full bg-black/60 px-4 py-2 text-sm text-white/80 backdrop-blur-md ring-1 ring-white/10">
-              Or tap a neighbourhood you&apos;ve been to and stamp your passport
-            </div>
-          )}
-        </div>
-      )}
 
       {/* hover tooltip */}
       {hover && names[hover.id] && (
