@@ -511,22 +511,26 @@ export default function Passport() {
             <span className="font-semibold text-white tabular-nums">{cityExplored}</span>/{TOTAL} explored by{" "}
             <span className="font-semibold text-white tabular-nums">{explorers}</span> explorers
           </div>
+          <button
+            onClick={startTour}
+            className={`mt-1 w-full rounded-full px-5 py-2.5 text-base font-bold transition active:scale-95 ${
+              touring
+                ? "bg-white/90 text-black"
+                : "bg-gradient-to-r from-[#ffd166] to-[#ff9f1c] text-black shadow-[0_0_30px_rgba(255,209,102,0.5)] hover:brightness-110"
+            }`}
+          >
+            {touring ? "■ Stop tour" : "🎥 Tour the city"}
+          </button>
         </div>
       </div>
 
-      {!selected && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex flex-col items-center gap-3 px-4">
-          <button
-            onClick={startTour}
-            className={`pointer-events-auto relative rounded-full px-7 py-3 text-base font-bold shadow-2xl transition active:scale-95 ${
-              touring
-                ? "bg-white/90 text-black"
-                : "bg-gradient-to-r from-[#ffd166] to-[#ff9f1c] text-black shadow-[0_0_40px_rgba(255,209,102,0.45)] hover:brightness-110"
-            }`}
-          >
-            {!touring && (
-              <span className="absolute inset-0 -z-10 animate-ping rounded-full bg-[#ffd166]/40" />
-            )}
+      {!selected && !touring && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+          <div className="rounded-full bg-black/60 px-4 py-2 text-sm text-white/80 backdrop-blur-md ring-1 ring-white/10">
+            Tap a neighbourhood you&apos;ve been to and stamp your passport
+          </div>
+        </div>
+      )}
             {touring ? "■ Stop tour" : "🎥 Tour the city"}
           </button>
           {!touring && (

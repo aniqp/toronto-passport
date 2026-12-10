@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Toronto Passport: how much of your city have you seen?",
-  description: "Stamp the Toronto neighbourhoods you've explored, leave local tips, and watch the city light up live.",
+  title: "Toronto Passport",
+  description: "How much of your city have you seen? Stamp neighbourhoods, leave local tips, watch Toronto light up live.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
