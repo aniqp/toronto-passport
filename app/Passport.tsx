@@ -36,6 +36,10 @@ export default function Passport() {
   const [hover, setHover] = useState<{ id: number; x: number; y: number } | null>(null);
   const namesRef = useRef(names);
   namesRef.current = names;
+  const [touring, setTouring] = useState(false);
+  const tourRef = useRef(false);
+  const labelPts = useRef<Record<number, [number, number]>>({});
+  const stampsRef = useRef<Stamp[]>([]);
 
   // --- derived state -------------------------------------------------------
   const counts = useMemo(() => {
@@ -43,6 +47,7 @@ export default function Passport() {
     for (const s of stamps) c[s.neighbourhood_id] = (c[s.neighbourhood_id] ?? 0) + 1;
     return c;
   }, [stamps]);
+  stampsRef.current = stamps;
   const mine = useMemo(
     () => new Set(stamps.filter((s) => s.user_id === userId).map((s) => s.neighbourhood_id)),
     [stamps, userId],
@@ -244,6 +249,21 @@ export default function Passport() {
 
         // neighbourhood names, revealed as you zoom in
         m.addSource("labels", { type: "geojson", data: "/labels.geojson" });
+        fetch("/labels.geojson")
+          .then((r) => r.json())
+          .then((lg) => {
+            for (const f of lg.features) labelPts.current[f.id] = f.geometry.coordinates;
+          });
+        // any touch of the map ends the tour
+        const stopTour = () => {
+          if (!tourRef.current) return;
+          tourRef.current = false;
+          setTouring(false);
+          m.stop();
+        };
+        m.on("mousedown", stopTour);
+        m.on("touchstart", stopTour);
+        m.on("wheel", stopTour);
         m.addLayer({
           id: "hood-labels",
           type: "symbol",
@@ -357,6 +377,61 @@ export default function Passport() {
     }
   }
 
+  async function startTour() {
+    const m = mapRef.current;
+    if (!m) return;
+    if (tourRef.current) {
+      tourRef.current = false;
+      setTouring(false);
+      m.stop();
+      return;
+    }
+    tourRef.current = true;
+    setTouring(true);
+    setSelected(null);
+    setHover(null);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const fly = (opts: Parameters<MlMap["flyTo"]>[0]) =>
+      new Promise<void>((res) => {
+        m.once("moveend", () => res());
+        m.flyTo({ ...opts, essential: true });
+      });
+    let bearing = m.getBearing();
+    while (tourRef.current) {
+      const c: Record<number, number> = {};
+      for (const st of stampsRef.current) c[st.neighbourhood_id] = (c[st.neighbourhood_id] ?? 0) + 1;
+      let stops = Object.keys(c)
+        .map(Number)
+        .sort((a, b) => c[b] - c[a])
+        .slice(0, 6);
+      if (stops.length === 0) stops = [77, 95, 168, 64, 137, 85].filter((id) => labelPts.current[id]);
+      for (const id of stops) {
+        if (!tourRef.current) return;
+        const pt = labelPts.current[id];
+        if (!pt) continue;
+        bearing += 70;
+        await fly({ center: pt, zoom: 12.6, pitch: 62, bearing, duration: 4200, curve: 1.6 });
+        if (!tourRef.current) return;
+        const tips = stampsRef.current
+          .filter((st) => st.neighbourhood_id === id && st.tip)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const name = namesRef.current[id] ?? "Toronto";
+        const n = c[id] ?? 0;
+        pushToast(
+          tips[0]
+            ? `📍 ${name} · ${n} stamp${n === 1 ? "" : "s"}: “${tips[0].tip}”`
+            : `📍 ${name} · ${n} stamp${n === 1 ? "" : "s"}`,
+        );
+        flash(id);
+        await sleep(2600);
+      }
+      if (!tourRef.current) return;
+      bearing += 90;
+      await fly({ center: [-79.39, 43.71], zoom: 10.4, pitch: 52, bearing, duration: 5000 });
+      await sleep(1500);
+    }
+  }
+
   async function share() {
     const r = rankFor(mine.size);
     const text = `${r.emoji} I've explored ${mine.size}/${TOTAL} Toronto neighbourhoods (${r.name}). How much of your city have you seen?`;
@@ -436,6 +511,16 @@ export default function Passport() {
             <span className="font-semibold text-white tabular-nums">{cityExplored}</span>/{TOTAL} explored by{" "}
             <span className="font-semibold text-white tabular-nums">{explorers}</span> explorers
           </div>
+          <button
+            onClick={startTour}
+            className={`mt-1 rounded-full px-3 py-1.5 text-sm font-semibold ring-1 transition active:scale-95 ${
+              touring
+                ? "bg-[#ffd166] text-black ring-[#ffd166]"
+                : "bg-white/10 text-white ring-white/15 hover:bg-white/15"
+            }`}
+          >
+            {touring ? "■ Stop tour" : "🎥 Tour the city"}
+          </button>
         </div>
       </div>
 
