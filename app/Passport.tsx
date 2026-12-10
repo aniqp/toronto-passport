@@ -502,22 +502,32 @@ export default function Passport() {
               </button>
             </div>
           ) : (
-            <div className="mt-4 flex flex-col gap-2">
+            <div className="mt-4 rounded-2xl bg-white/[0.04] p-4 ring-1 ring-white/10">
+              <label htmlFor="tip" className="flex items-center gap-2 text-sm font-semibold">
+                💬 Leave a local tip
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-normal text-white/60">
+                  optional
+                </span>
+              </label>
+              <p className="mt-1 text-xs text-white/50">
+                Hidden gem, best patio, what to skip. Everyone sees it live on the map.
+              </p>
               <textarea
+                id="tip"
                 value={tip}
                 onChange={(e) => setTip(e.target.value.slice(0, 140))}
-                placeholder="Optional local tip — what should people know about this place?"
-                rows={2}
-                className="w-full resize-none rounded-xl bg-white/5 p-3 text-sm outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-[#ffd166]/60"
+                placeholder="e.g. Skip the brunch line. The bakery two doors down is better."
+                rows={3}
+                className="mt-3 w-full resize-none rounded-xl bg-black/30 p-3 text-sm outline-none ring-1 ring-white/15 placeholder:text-white/35 focus:ring-[#ffd166]/60"
               />
-              <div className="flex items-center justify-between">
+              <div className="mt-2 flex items-center justify-between gap-3">
                 <span className="text-xs text-white/40 tabular-nums">{tip.length}/140</span>
                 <button
                   onClick={stamp}
                   disabled={saving || !userId}
-                  className="rounded-full bg-gradient-to-r from-[#ff3d81] to-[#ff9f1c] px-5 py-2 font-bold text-black shadow-lg transition active:scale-95 disabled:opacity-50"
+                  className="rounded-full bg-[#ffd166]/15 px-4 py-2 text-sm font-semibold text-[#ffd166] ring-1 ring-[#ffd166]/40 transition hover:bg-[#ffd166]/25 active:scale-95 disabled:opacity-50"
                 >
-                  {saving ? "Stamping…" : "I've been here · Stamp it"}
+                  {saving ? "Stamping…" : tip.trim() ? "Stamp it + post tip" : "I've been here · Stamp it"}
                 </button>
               </div>
             </div>
