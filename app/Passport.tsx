@@ -3,9 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Map as MlMap, MapGeoJSONFeature, ExpressionSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import confetti from "canvas-confetti";
 import { supabase, type Stamp } from "@/lib/supabase";
 
 const TOTAL = 158;
+
+const RANKS = [
+  { min: 0, name: "Homebody", emoji: "🛋️" },
+  { min: 1, name: "Tourist", emoji: "📸" },
+  { min: 5, name: "Visitor", emoji: "🎒" },
+  { min: 15, name: "Local", emoji: "🍁" },
+  { min: 40, name: "Insider", emoji: "🗝️" },
+  { min: 80, name: "Legend", emoji: "👑" },
+];
+const rankFor = (n: number) => [...RANKS].reverse().find((r) => n >= r.min)!;
 
 type Hood = { id: number; name: string };
 type Toast = { key: number; text: string };
@@ -291,6 +302,35 @@ export default function Passport() {
     );
     flash(selected.id);
     setTip("");
+    confetti({
+      particleCount: 140,
+      spread: 85,
+      origin: { y: 0.75 },
+      colors: ["#ffd166", "#ff3d81", "#8a2be2", "#ff9f1c", "#ffffff"],
+    });
+    const before = rankFor(mine.size);
+    const after = rankFor(mine.size + 1);
+    if (after.name !== before.name) {
+      setTimeout(() => {
+        confetti({ particleCount: 220, spread: 120, startVelocity: 45, origin: { y: 0.6 } });
+        pushToast(`${after.emoji} Rank up! You're now a ${after.name}`);
+      }, 500);
+    }
+  }
+
+  async function share() {
+    const r = rankFor(mine.size);
+    const text = `${r.emoji} I've explored ${mine.size}/${TOTAL} Toronto neighbourhoods (${r.name}). How much of your city have you seen?`;
+    const url = window.location.origin;
+    try {
+      if (navigator.share) await navigator.share({ title: "Toronto Passport", text, url });
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        pushToast("📋 Copied. Paste it anywhere to brag.");
+      }
+    } catch {
+      /* share sheet dismissed */
+    }
   }
 
   async function unstamp() {
@@ -330,6 +370,17 @@ export default function Passport() {
               className="h-full rounded-full bg-gradient-to-r from-[#8a2be2] via-[#ff3d81] to-[#ff9f1c] transition-all duration-700"
               style={{ width: `${pct}%` }}
             />
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <span className="rounded-full bg-white/10 px-3 py-1 text-sm font-semibold">
+              {rankFor(mine.size).emoji} {rankFor(mine.size).name}
+            </span>
+            <button
+              onClick={share}
+              className="rounded-full bg-[#ffd166] px-3 py-1 text-sm font-bold text-black transition hover:brightness-110 active:scale-95"
+            >
+              Share my passport
+            </button>
           </div>
         </div>
 
