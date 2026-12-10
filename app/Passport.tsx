@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Map as MlMap, MapGeoJSONFeature } from "maplibre-gl";
+import type { Map as MlMap, MapGeoJSONFeature, ExpressionSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { supabase, type Stamp } from "@/lib/supabase";
 
@@ -191,6 +191,39 @@ export default function Passport() {
           },
         });
 
+        // 3D heat: neighbourhoods rise as more Explorers stamp them
+        const heatColor = [
+          "case",
+          ["boolean", ["feature-state", "flash"], false],
+          "#ffffff",
+          ["boolean", ["feature-state", "mine"], false],
+          [
+            "interpolate", ["linear"], ["coalesce", ["feature-state", "count"], 0],
+            1, "#ffd166", 6, "#ffb703", 10, "#ff9f1c",
+          ],
+          [
+            "interpolate", ["linear"], ["coalesce", ["feature-state", "count"], 0],
+            1, "#6d3bd6", 3, "#8a2be2", 6, "#ff3d81", 10, "#ff9f1c",
+          ],
+        ] as unknown as ExpressionSpecification;
+        m.addLayer({
+          id: "hoods-3d",
+          type: "fill-extrusion",
+          source: "hoods",
+          paint: {
+            "fill-extrusion-color": heatColor,
+            "fill-extrusion-height": [
+              "interpolate", ["linear"], ["coalesce", ["feature-state", "count"], 0],
+              0, 0, 1, 700, 5, 2200, 20, 6000,
+            ],
+            "fill-extrusion-base": 0,
+            "fill-extrusion-opacity": 0.88,
+            "fill-extrusion-height-transition": { duration: 900 },
+            "fill-extrusion-color-transition": { duration: 400 },
+          },
+        });
+        m.easeTo({ pitch: 52, bearing: -20, zoom: 10.4, duration: 2800 });
+
         let hovered: number | null = null;
         m.on("mousemove", "hoods-fill", (e) => {
           const f = e.features?.[0] as MapGeoJSONFeature | undefined;
@@ -205,7 +238,7 @@ export default function Passport() {
           hovered = null;
           m.getCanvas().style.cursor = "";
         });
-        m.on("click", "hoods-fill", (e) => {
+        m.on("click", ["hoods-3d", "hoods-fill"], (e) => {
           const f = e.features?.[0];
           if (!f) return;
           setSelected({ id: f.id as number, name: f.properties.name });
