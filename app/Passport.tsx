@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Map as MlMap, MapGeoJSONFeature, ExpressionSpecification } from "maplibre-gl";
+import type { Map as MlMap, MapGeoJSONFeature, ExpressionSpecification, MapLayerMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import confetti from "canvas-confetti";
 import { supabase, type Stamp } from "@/lib/supabase";
@@ -33,6 +33,7 @@ export default function Passport() {
   const [tip, setTip] = useState("");
   const [saving, setSaving] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [hover, setHover] = useState<{ id: number; x: number; y: number } | null>(null);
   const namesRef = useRef(names);
   namesRef.current = names;
 
@@ -208,7 +209,7 @@ export default function Passport() {
           ["boolean", ["feature-state", "flash"], false],
           "#ffffff",
           ["==", ["coalesce", ["feature-state", "count"], 0], 0],
-          "#161d2a",
+          ["case", ["boolean", ["feature-state", "hover"], false], "#34466b", "#161d2a"],
           ["boolean", ["feature-state", "mine"], false],
           [
             "interpolate", ["linear"], ["coalesce", ["feature-state", "count"], 0],
@@ -235,22 +236,58 @@ export default function Passport() {
             "fill-extrusion-color-transition": { duration: 400 },
           },
         });
+        m.moveLayer("hoods-line"); // borders on top of the 3D layer so every section is outlined
+        m.setPaintProperty("hoods-line", "line-color", [
+          "case", ["boolean", ["feature-state", "mine"], false], "#ffd166", "#4a5d80",
+        ]);
         m.easeTo({ pitch: 52, bearing: -20, zoom: 10.4, duration: 2800 });
 
+        // neighbourhood names, revealed as you zoom in
+        m.addSource("labels", { type: "geojson", data: "/labels.geojson" });
+        m.addLayer({
+          id: "hood-labels",
+          type: "symbol",
+          source: "labels",
+          minzoom: 11,
+          layout: {
+            "text-field": ["get", "name"],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 14, 14],
+            "text-max-width": 7,
+            "text-padding": 4,
+          },
+          paint: {
+            "text-color": "#e6ebf5",
+            "text-halo-color": "#0b0f17",
+            "text-halo-width": 1.6,
+          },
+        });
+
+        m.moveLayer("hood-labels");
+
         let hovered: number | null = null;
-        m.on("mousemove", "hoods-fill", (e) => {
+        const onMove = (e: MapLayerMouseEvent) => {
           const f = e.features?.[0] as MapGeoJSONFeature | undefined;
           if (!f) return;
-          if (hovered !== null) m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+          if (hovered !== null && hovered !== f.id)
+            m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
           hovered = f.id as number;
           m.setFeatureState({ source: "hoods", id: hovered }, { hover: true });
           m.getCanvas().style.cursor = "pointer";
+          setHover({ id: hovered, x: e.point.x, y: e.point.y });
+        };
+        m.on("mousemove", "hoods-3d", onMove);
+        m.on("mousemove", "hoods-fill", onMove);
+        m.on("mousemove", (e) => {
+          const hit = m.queryRenderedFeatures(e.point, { layers: ["hoods-3d", "hoods-fill"] });
+          if (hit.length === 0 && hovered !== null) {
+            m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+            hovered = null;
+            m.getCanvas().style.cursor = "";
+            setHover(null);
+          }
         });
-        m.on("mouseleave", "hoods-fill", () => {
-          if (hovered !== null) m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
-          hovered = null;
-          m.getCanvas().style.cursor = "";
-        });
+        m.on("mouseout", () => setHover(null));
         m.on("click", ["hoods-3d", "hoods-fill"], (e) => {
           const f = e.features?.[0];
           if (!f) return;
@@ -406,6 +443,22 @@ export default function Passport() {
         <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
           <div className="rounded-full bg-black/60 px-4 py-2 text-sm text-white/80 backdrop-blur-md ring-1 ring-white/10">
             Tap a neighbourhood you&apos;ve been to and stamp your passport
+          </div>
+        </div>
+      )}
+
+      {/* hover tooltip */}
+      {hover && names[hover.id] && (
+        <div
+          className="pointer-events-none absolute z-10 hidden -translate-x-1/2 -translate-y-[130%] whitespace-nowrap rounded-xl bg-black/80 px-3 py-2 text-sm ring-1 ring-white/15 backdrop-blur-md sm:block"
+          style={{ left: hover.x, top: hover.y }}
+        >
+          <div className="font-semibold">
+            {mine.has(hover.id) && <span className="text-[#ffd166]">✓ </span>}
+            {names[hover.id]}
+          </div>
+          <div className="text-xs text-white/60">
+            {counts[hover.id] ?? 0} {(counts[hover.id] ?? 0) === 1 ? "stamp" : "stamps"} · click to {mine.has(hover.id) ? "see tips" : "stamp"}
           </div>
         </div>
       )}
