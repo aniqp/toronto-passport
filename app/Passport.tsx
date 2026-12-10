@@ -120,26 +120,27 @@ export default function Passport() {
   useEffect(() => {
     let map: MlMap | undefined;
     (async () => {
-      const maplibregl = (await import("maplibre-gl")).default;
+      const maplibregl = await import("maplibre-gl");
       if (!mapEl.current) return;
-      map = new maplibregl.Map({
+      const m = new maplibregl.Map({
         container: mapEl.current,
         style: "https://tiles.openfreemap.org/styles/dark",
         center: [-79.39, 43.71],
         zoom: 10.2,
         attributionControl: { compact: true },
       });
-      mapRef.current = map;
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      map = m;
+      mapRef.current = m;
+      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
-      map.on("load", async () => {
+      m.on("load", async () => {
         const geo = await fetch("/neighbourhoods.geojson").then((r) => r.json());
         const n: Record<number, string> = {};
         for (const f of geo.features) n[f.properties.id] = f.properties.name;
         setNames(n);
 
-        map!.addSource("hoods", { type: "geojson", data: geo, promoteId: "id" });
-        map!.addLayer({
+        m.addSource("hoods", { type: "geojson", data: geo, promoteId: "id" });
+        m.addLayer({
           id: "hoods-fill",
           type: "fill",
           source: "hoods",
@@ -168,7 +169,7 @@ export default function Passport() {
             "fill-color-transition": { duration: 600 },
           },
         });
-        map!.addLayer({
+        m.addLayer({
           id: "hoods-line",
           type: "line",
           source: "hoods",
@@ -189,20 +190,20 @@ export default function Passport() {
         });
 
         let hovered: number | null = null;
-        map!.on("mousemove", "hoods-fill", (e) => {
+        m.on("mousemove", "hoods-fill", (e) => {
           const f = e.features?.[0] as MapGeoJSONFeature | undefined;
           if (!f) return;
-          if (hovered !== null) map!.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+          if (hovered !== null) m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
           hovered = f.id as number;
-          map!.setFeatureState({ source: "hoods", id: hovered }, { hover: true });
-          map!.getCanvas().style.cursor = "pointer";
+          m.setFeatureState({ source: "hoods", id: hovered }, { hover: true });
+          m.getCanvas().style.cursor = "pointer";
         });
-        map!.on("mouseleave", "hoods-fill", () => {
-          if (hovered !== null) map!.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
+        m.on("mouseleave", "hoods-fill", () => {
+          if (hovered !== null) m.setFeatureState({ source: "hoods", id: hovered }, { hover: false });
           hovered = null;
-          map!.getCanvas().style.cursor = "";
+          m.getCanvas().style.cursor = "";
         });
-        map!.on("click", "hoods-fill", (e) => {
+        m.on("click", "hoods-fill", (e) => {
           const f = e.features?.[0];
           if (!f) return;
           setSelected({ id: f.id as number, name: f.properties.name });
